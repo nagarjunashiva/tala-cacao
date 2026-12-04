@@ -3,28 +3,34 @@ import gsap from 'gsap';
 import { BRAND_CONFIG } from '../../config/brand';
 import { useSmoothScroll } from '../../context/SmoothScrollContext';
 
+interface Crumb {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  rot: number;
+  vRot: number;
+  size: number;
+  gold: boolean;
+}
+
 /**
- * Chocolate-themed animated preloader native to TĀLA CACAO:
- * - Animated gold outline chocolate tablet drawing in
- * - Glossy undulating molten ganache wave filling bottom -> top with top pour stream
- * - Live temper phase telemetry (45°C Melt -> 27°C Cool -> 31.5°C Beta-V Snap Ready)
- * - Sweeps upward via a sculpted molten dark-chocolate drip curtain into the Hero
+ * Custom full-screen chocolate preloader:
+ * - Full-viewport HD canvas renders glossy dark chocolate, hazelnut praline,
+ *   and caramel gold fluid ribbons converging behind a sculpted chocolate square
+ * - At peak temper, the chocolate square physically SNAPS diagonally into two halves
+ *   with cocoa & gold shards, and the dark screen parts down the middle to reveal the hero
  */
 export const ChocolatePreloader: React.FC = () => {
   const [done, setDone] = useState(false);
-  const [digits, setDigits] = useState<[number, number, number]>([0, 0, 0]);
-
   const { acquireScrollLock, releaseScrollLock } = useSmoothScroll();
 
-  const curtainRef = useRef<HTMLDivElement>(null);
-  const contentRef = useRef<HTMLDivElement>(null);
-  const fillGroupRef = useRef<HTMLDivElement>(null);
-  const wavePathRef = useRef<SVGPathElement>(null);
-  const streamRef = useRef<SVGPathElement>(null);
-  const gleamRef = useRef<HTMLDivElement>(null);
-  const phaseLabelRef = useRef<HTMLSpanElement>(null);
-  const tempLabelRef = useRef<HTMLSpanElement>(null);
-  const progressLineRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const leftDoorRef = useRef<HTMLDivElement>(null);
+  const rightDoorRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const subRef = useRef<HTMLParagraphElement>(null);
 
   useEffect(() => {
     const prefersReduced = window.matchMedia(
@@ -34,130 +40,330 @@ export const ChocolatePreloader: React.FC = () => {
     acquireScrollLock('preloader');
 
     if (prefersReduced) {
-      setDigits([1, 0, 0]);
-      if (fillGroupRef.current) {
-        fillGroupRef.current.style.clipPath = 'inset(0% 0 0 0)';
-      }
       const timer = window.setTimeout(() => {
         setDone(true);
         releaseScrollLock('preloader');
-      }, 240);
+      }, 220);
       return () => {
         window.clearTimeout(timer);
         releaseScrollLock('preloader');
       };
     }
 
-    const ctx = gsap.context(() => {
-      const state = { pct: 0, wavePhase: 0 };
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
 
-      // Continuous subtle sinusoidal ripple on molten surface synced inside GSAP
-      const waveTween = gsap.to(state, {
-        wavePhase: Math.PI * 6,
-        duration: 2.2,
-        repeat: -1,
-        ease: 'none',
-        onUpdate: () => {
-          if (!wavePathRef.current) return;
-          const ph = state.wavePhase;
-          const y1 = 10 + Math.sin(ph) * 6;
-          const y2 = 10 + Math.cos(ph + 1.2) * 6;
-          const y3 = 10 + Math.sin(ph + 2.4) * 6;
-          wavePathRef.current.setAttribute(
-            'd',
-            `M0,${y1} Q45,${y2 - 8} 90,${y2} T180,${y3} T270,${y1} L270,320 L0,320 Z`
-          );
-        },
-      });
+    const resize = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(window.innerWidth * dpr);
+      canvas.height = Math.floor(window.innerHeight * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+    resize();
+    window.addEventListener('resize', resize);
 
+    const state = {
+      swirl: 0, // 0 -> 1 ribbon convergence
+      crack: 0, // 0 -> 1 crisp diagonal chocolate break + crumbs
+      fadeCanvas: 1,
+      time: 0,
+    };
+
+    // Pre-seeded cocoa + gold foil shards released at the snap instant
+    const crumbs: Crumb[] = Array.from({ length: 26 }, (_, i) => {
+      const angle = (i / 26) * Math.PI * 2 + (i % 3) * 0.14;
+      const speed = 130 + ((i * 37) % 190);
+      return {
+        x: 0,
+        y: 0,
+        vx: Math.cos(angle) * speed,
+        vy: Math.sin(angle) * speed - 35,
+        rot: i * 0.7,
+        vRot: ((i % 2 === 0 ? 1 : -1) * (2.5 + (i % 5))) * 0.8,
+        size: 3 + (i % 5) * 1.4,
+        gold: i % 3 === 0,
+      };
+    });
+
+    const drawRibbon = (
+      cx: number,
+      cy: number,
+      radiusStart: number,
+      angleOffset: number,
+      colorMain: string,
+      colorHighlight: string,
+      thickness: number,
+      progress: number
+    ) => {
+      const pts: Array<[number, number]> = [];
+      const steps = 42;
+      for (let i = 0; i <= steps; i++) {
+        const t = (i / steps) * Math.min(1, progress * 1.15);
+        const radius = radiusStart * (1 - t * 0.86);
+        const theta = angleOffset + t * Math.PI * 2.15 + state.time * 0.7;
+        pts.push([cx + Math.cos(theta) * radius, cy + Math.sin(theta) * radius * 0.62]);
+      }
+      if (pts.length < 2) return;
+
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) {
+        ctx.lineTo(pts[i][0], pts[i][1]);
+      }
+      ctx.strokeStyle = colorMain;
+      ctx.lineWidth = thickness * (0.4 + 0.6 * Math.sin(progress * Math.PI * 0.5));
+      ctx.stroke();
+
+      // Mirror-gloss cream/gold specular streak along top of chocolate ribbon
+      ctx.strokeStyle = colorHighlight;
+      ctx.lineWidth = Math.max(1.8, thickness * 0.2);
+      ctx.stroke();
+      ctx.restore();
+    };
+
+    const drawChocolateHalf = (
+      cx: number,
+      cy: number,
+      half: -1 | 1,
+      size: number,
+      splitSep: number,
+      tilt: number
+    ) => {
+      ctx.save();
+      ctx.translate(cx + half * splitSep, cy - splitSep * 0.15);
+      ctx.rotate(tilt * half);
+
+      const s = size * 0.5;
+      // Clip left or right diagonal fracture seam
+      ctx.beginPath();
+      if (half === -1) {
+        ctx.moveTo(-s, -s);
+        ctx.lineTo(6, -s);
+        ctx.lineTo(-4, -s * 0.25);
+        ctx.lineTo(5, s * 0.3);
+        ctx.lineTo(-5, s);
+        ctx.lineTo(-s, s);
+      } else {
+        ctx.moveTo(6, -s);
+        ctx.lineTo(s, -s);
+        ctx.lineTo(s, s);
+        ctx.lineTo(-5, s);
+        ctx.lineTo(5, s * 0.3);
+        ctx.lineTo(-4, -s * 0.25);
+      }
+      ctx.closePath();
+
+      const grad = ctx.createLinearGradient(-s, -s, s, s);
+      grad.addColorStop(0, '#5B2B1C');
+      grad.addColorStop(0.5, '#3A190F');
+      grad.addColorStop(1, '#210D07');
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(229, 180, 92, 0.55)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Inner embossed square groove
+      const inset = s * 0.68;
+      ctx.strokeStyle = 'rgba(245, 224, 200, 0.18)';
+      ctx.lineWidth = 1.4;
+      if (half === -1) {
+        ctx.strokeRect(-inset, -inset, inset * 0.72, inset * 2);
+      } else {
+        ctx.strokeRect(inset * 0.28, -inset, inset * 0.72, inset * 2);
+      }
+
+      ctx.restore();
+    };
+
+    const renderFrame = (_time: number, deltaMs: number) => {
+      state.time += Math.min(deltaMs / 1000, 0.05);
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const cx = w * 0.5;
+      const cy = h * 0.48;
+
+      ctx.clearRect(0, 0, w, h);
+      if (state.fadeCanvas <= 0.01) return;
+
+      ctx.save();
+      ctx.globalAlpha = state.fadeCanvas;
+
+      // Ambient warm chocolate glow at center
+      const rad = Math.min(w, h) * 0.45;
+      const glow = ctx.createRadialGradient(cx, cy, 12, cx, cy, rad);
+      glow.addColorStop(0, 'rgba(133, 69, 45, 0.36)');
+      glow.addColorStop(0.55, 'rgba(56, 24, 14, 0.22)');
+      glow.addColorStop(1, 'rgba(26, 13, 9, 0)');
+      ctx.fillStyle = glow;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ctx.fill();
+
+      // 3 Swirling Confectionery Ribbons (72% Dark, Milk Praline, Caramel Gold)
+      const spread = Math.max(w, h) * 0.44;
+      drawRibbon(
+        cx,
+        cy,
+        spread,
+        0.2,
+        '#4A2115',
+        'rgba(245, 224, 200, 0.28)',
+        w < 640 ? 22 : 34,
+        state.swirl
+      );
+      drawRibbon(
+        cx,
+        cy,
+        spread * 0.88,
+        2.3,
+        '#8A4B30',
+        'rgba(255, 240, 224, 0.34)',
+        w < 640 ? 15 : 22,
+        state.swirl
+      );
+      drawRibbon(
+        cx,
+        cy,
+        spread * 0.76,
+        4.4,
+        '#D89243',
+        'rgba(255, 246, 214, 0.55)',
+        w < 640 ? 6 : 9,
+        state.swirl
+      );
+
+      // Sculpted Center Chocolate Square that cracks & snaps open
+      const sqSize = w < 640 ? 78 : 98;
+      const introScale = Math.min(1, state.swirl * 1.45);
+      const splitSep = state.crack * (w < 640 ? 26 : 36);
+      const tilt = state.crack * 0.22;
+
+      if (introScale > 0.05) {
+        drawChocolateHalf(cx, cy, -1, sqSize * introScale, splitSep, tilt);
+        drawChocolateHalf(cx, cy, 1, sqSize * introScale, splitSep, tilt);
+      }
+
+      // Snap flash ring & flying cocoa/gold crumbs
+      if (state.crack > 0.01) {
+        const ringAlpha = Math.max(0, 1 - state.crack * 1.5);
+        if (ringAlpha > 0) {
+          ctx.beginPath();
+          ctx.arc(cx, cy, 42 + state.crack * 130, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(229, 180, 92, ${ringAlpha * 0.7})`;
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+
+        const dtSnap = state.crack * 0.45;
+        for (const c of crumbs) {
+          const px = cx + c.vx * dtSnap;
+          const py = cy + c.vy * dtSnap + 240 * dtSnap * dtSnap;
+          const alpha = Math.max(0, 1 - state.crack * 0.9);
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.rotate(c.rot + c.vRot * dtSnap);
+          ctx.globalAlpha = alpha * state.fadeCanvas;
+          ctx.fillStyle = c.gold ? '#E5B45C' : '#6D3724';
+          ctx.fillRect(-c.size / 2, -c.size / 2, c.size, c.size * 0.8);
+          ctx.restore();
+        }
+      }
+
+      ctx.restore();
+    };
+
+    gsap.ticker.add(renderFrame);
+
+    const ctxGsap = gsap.context(() => {
       const tl = gsap.timeline({
         onComplete: () => {
-          waveTween.kill();
           setDone(true);
           releaseScrollLock('preloader');
         },
       });
 
-      // 1. Entrance of central tablet badge + pour stream drop
-      tl.fromTo(
-        contentRef.current,
-        { opacity: 0, scale: 0.94, y: 12 },
-        { opacity: 1, scale: 1, y: 0, duration: 0.4, ease: 'power3.out' }
-      )
+      // 1. Liquid ribbons swirl smoothly while luxury serif brand wordmark settles
+      tl.to(state, {
+        swirl: 1,
+        duration: 1.05,
+        ease: 'power2.inOut',
+      })
         .fromTo(
-          streamRef.current,
-          { scaleY: 0, transformOrigin: 'top center' },
-          { scaleY: 1, duration: 0.35, ease: 'power2.out' },
-          '-=0.2'
+          titleRef.current,
+          { opacity: 0, letterSpacing: '0.4em', y: 12 },
+          {
+            opacity: 1,
+            letterSpacing: '0.14em',
+            y: 0,
+            duration: 0.85,
+            ease: 'power3.out',
+          },
+          0.1
         )
-        // 2. Smooth 0 -> 100% molten fill + rolling odometer + temper curve readout
+        .fromTo(
+          subRef.current,
+          { opacity: 0 },
+          { opacity: 0.75, duration: 0.5, ease: 'power2.out' },
+          0.45
+        )
+        // 2. Crisp kinetic SNAP across the center chocolate square!
+        .to(state, {
+          crack: 1,
+          duration: 0.42,
+          ease: 'power3.out',
+        })
+        // 3. Split doors part cleanly left & right along the crack to unveil the Hero
+        .to(
+          [titleRef.current, subRef.current],
+          {
+            opacity: 0,
+            scale: 0.96,
+            duration: 0.25,
+            ease: 'power2.in',
+          },
+          '-=0.1'
+        )
         .to(
           state,
           {
-            pct: 100,
-            duration: 1.55,
-            ease: 'power2.inOut',
-            onUpdate: () => {
-              const p = Math.min(100, Math.round(state.pct));
-              const h = Math.floor(p / 100);
-              const t = Math.floor((p % 100) / 10);
-              const o = p % 10;
-              setDigits([h, t, o]);
-
-              if (fillGroupRef.current) {
-                fillGroupRef.current.style.clipPath = `inset(${100 - p}% 0 0 0)`;
-              }
-              if (progressLineRef.current) {
-                progressLineRef.current.style.width = `${p}%`;
-              }
-              if (phaseLabelRef.current && tempLabelRef.current) {
-                if (p < 35) {
-                  phaseLabelRef.current.textContent = 'MELTING CACAO LIQUOR';
-                  tempLabelRef.current.textContent = `${(38 + p * 0.2).toFixed(1)}°C`;
-                } else if (p < 75) {
-                  phaseLabelRef.current.textContent = 'GRANITE CONCHE & COOL';
-                  tempLabelRef.current.textContent = `${(45 - (p - 35) * 0.45).toFixed(1)}°C`;
-                } else {
-                  phaseLabelRef.current.textContent = 'BETA-V TEMPER · SNAP READY';
-                  tempLabelRef.current.textContent = '31.5°C';
-                }
-              }
-            },
+            fadeCanvas: 0,
+            duration: 0.28,
+            ease: 'power2.out',
           },
-          '-=0.15'
+          '<'
         )
-        // 3. Retract pour stream & sweep golden satin gleam across filled tablet
-        .to(streamRef.current, {
-          scaleY: 0,
-          transformOrigin: 'top center',
-          duration: 0.25,
-          ease: 'power2.in',
-        })
-        .fromTo(
-          gleamRef.current,
-          { xPercent: -120, opacity: 0 },
-          {
-            xPercent: 180,
-            opacity: 0.65,
-            duration: 0.5,
-            ease: 'power2.inOut',
-          },
-          '-=0.15'
-        )
-        // 4. Snappy upward wipe with sculpted molten chocolate drip edge
         .to(
-          curtainRef.current,
+          leftDoorRef.current,
           {
-            yPercent: -116,
-            duration: 0.78,
+            xPercent: -102,
+            duration: 0.72,
             ease: 'expo.inOut',
           },
-          '+=0.08'
+          '-=0.14'
+        )
+        .to(
+          rightDoorRef.current,
+          {
+            xPercent: 102,
+            duration: 0.72,
+            ease: 'expo.inOut',
+          },
+          '<'
         );
-    });
+    }, rootRef);
 
     return () => {
-      ctx.revert();
+      window.removeEventListener('resize', resize);
+      gsap.ticker.remove(renderFrame);
+      ctxGsap.revert();
       releaseScrollLock('preloader');
     };
   }, [acquireScrollLock, releaseScrollLock]);
@@ -166,182 +372,45 @@ export const ChocolatePreloader: React.FC = () => {
 
   return (
     <div
-      ref={curtainRef}
+      ref={rootRef}
       role="status"
-      aria-label="Loading Tala Cacao storefront"
-      className="fixed inset-0 z-[150] flex flex-col justify-between bg-[#1A0D09] px-6 py-7 text-[#F5E7D9] sm:px-10 sm:py-9 select-none"
-      style={{
-        background:
-          'radial-gradient(circle at 50% 48%, #34180F 0%, #1A0D09 62%, #110705 100%)',
-      }}
+      aria-label="Loading Tala Cacao"
+      className="fixed inset-0 z-[150] overflow-hidden select-none"
     >
-      {/* Subtle Top Batch Metadata */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-3">
-          <span className="h-2 w-2 rounded-full bg-[#E5B45C] animate-pulse" />
-          <span className="font-mono-tech text-[11px] uppercase tracking-[0.24em] text-[#E5B45C]">
-            {BRAND_CONFIG.name} · {BRAND_CONFIG.batchNumber}
-          </span>
-        </div>
-        <span className="hidden sm:inline font-mono-tech text-[11px] tracking-[0.2em] text-[#F5E7D9]/55">
-          SINGLE-ESTATE BEAN TO BAR
-        </span>
-      </div>
-
-      {/* Centerpiece: Pouring Molten Chocolate into Embossed Chocolate Bar Frame */}
+      {/* Left Split Door */}
       <div
-        ref={contentRef}
-        className="relative mx-auto flex flex-col items-center justify-center"
-      >
-        <div className="relative h-64 w-52 sm:h-72 sm:w-56">
-          {/* Top Slender Tempering Pour Stream */}
-          <svg
-            viewBox="0 0 220 280"
-            className="pointer-events-none absolute -top-20 left-0 h-[350px] w-full overflow-visible"
-            aria-hidden="true"
-          >
-            <path
-              ref={streamRef}
-              d="M104,-60 C106,10 103,45 105,82 L115,82 C117,45 114,10 116,-60 Z"
-              fill="url(#tala-pour-grad)"
-            />
-            <defs>
-              <linearGradient id="tala-pour-grad" x1="0" x2="1" y1="0" y2="0">
-                <stop offset="0%" stopColor="#3B1A10" />
-                <stop offset="45%" stopColor="#85452D" />
-                <stop offset="80%" stopColor="#562516" />
-                <stop offset="100%" stopColor="#2A1109" />
-              </linearGradient>
-            </defs>
-          </svg>
+        ref={leftDoorRef}
+        className="absolute inset-y-0 left-0 w-1/2 border-r border-[#E5B45C]/20 bg-[#1A0D09]"
+      />
+      {/* Right Split Door */}
+      <div
+        ref={rightDoorRef}
+        className="absolute inset-y-0 right-0 w-1/2 border-l border-[#E5B45C]/20 bg-[#1A0D09]"
+      />
 
-          {/* Chocolate Tablet Rounded Frame + Copper Foil Square Grid */}
-          <div className="relative h-full w-full overflow-hidden rounded-2xl border-2 border-[#E5B45C]/55 bg-[#24120C] shadow-[0_24px_60px_rgba(0,0,0,0.65)]">
-            {/* Background Engraved Grid Outline */}
-            <div className="absolute inset-3 grid grid-cols-2 grid-rows-3 gap-2.5 opacity-45">
-              {Array.from({ length: 6 }).map((_, idx) => (
-                <div
-                  key={idx}
-                  className="flex items-center justify-center rounded-lg border border-[#E5B45C]/45"
-                >
-                  <div className="h-3 w-3 rotate-45 border border-[#E5B45C]/40" />
-                </div>
-              ))}
-            </div>
+      {/* Full-Viewport Chocolate Swirl & Snap Canvas */}
+      <canvas
+        ref={canvasRef}
+        className="pointer-events-none absolute inset-0 h-full w-full"
+      />
 
-            {/* Molten Chocolate Fill Masked Bottom -> Top */}
-            <div
-              ref={fillGroupRef}
-              style={{ clipPath: 'inset(100% 0 0 0)' }}
-              className="absolute inset-0 will-change-[clip-path]"
-            >
-              <svg
-                viewBox="0 0 270 320"
-                preserveAspectRatio="none"
-                className="h-full w-full"
-                aria-hidden="true"
-              >
-                <defs>
-                  <linearGradient
-                    id="tala-ganache-fill"
-                    x1="0"
-                    y1="0"
-                    x2="1"
-                    y2="1"
-                  >
-                    <stop offset="0%" stopColor="#6D3724" />
-                    <stop offset="50%" stopColor="#4A2115" />
-                    <stop offset="100%" stopColor="#2B110A" />
-                  </linearGradient>
-                </defs>
-                <path
-                  ref={wavePathRef}
-                  d="M0,10 Q45,2 90,10 T180,10 T270,10 L270,320 L0,320 Z"
-                  fill="url(#tala-ganache-fill)"
-                />
-              </svg>
-
-              {/* Embossed Filled Squares & Copper Center Crest */}
-              <div className="absolute inset-3 grid grid-cols-2 grid-rows-3 gap-2.5">
-                {Array.from({ length: 6 }).map((_, idx) => (
-                  <div
-                    key={idx}
-                    className="flex items-center justify-center rounded-lg border border-[#E5B45C]/55 bg-gradient-to-br from-[#6A3523]/75 to-[#2B120B]/85 shadow-inner"
-                  >
-                    <div className="h-3.5 w-3.5 rotate-45 border border-[#E5B45C]/70 bg-[#E5B45C]/15" />
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Diagonal Satin Sheen Gleam at 100% */}
-            <div
-              ref={gleamRef}
-              style={{ opacity: 0 }}
-              className="pointer-events-none absolute inset-y-0 -left-1/2 w-1/2 -skew-x-12 bg-gradient-to-r from-transparent via-[#F5E7D9]/45 to-transparent"
-            />
-          </div>
-        </div>
-
-        {/* Dynamic Tempering Phase Caption */}
-        <div className="mt-7 text-center">
-          <p className="font-luxury-serif text-xl sm:text-2xl italic text-[#F5E7D9]/90">
-            Pouring Batch {BRAND_CONFIG.batchNumber}
-          </p>
-          <div className="mt-1.5 flex items-center justify-center gap-3 font-mono-tech text-[11px] tracking-[0.2em] text-[#E5B45C]">
-            <span ref={phaseLabelRef}>MELTING CACAO LIQUOR</span>
-            <span>·</span>
-            <span ref={tempLabelRef}>38.0°C</span>
-          </div>
-        </div>
+      {/* Centered Editorial Wordmark Framing the Chocolate Snap */}
+      <div className="pointer-events-none relative z-10 flex h-full w-full flex-col items-center justify-end pb-[16vh] sm:pb-[18vh] text-center">
+        <h2
+          ref={titleRef}
+          style={{ opacity: 0 }}
+          className="font-luxury-serif text-3xl sm:text-5xl font-semibold uppercase text-[#F5E7D9]"
+        >
+          {BRAND_CONFIG.name}
+        </h2>
+        <p
+          ref={subRef}
+          style={{ opacity: 0 }}
+          className="mt-2 font-mono-tech text-[10px] sm:text-xs uppercase tracking-[0.28em] text-[#E5B45C]"
+        >
+          SINGLE-ESTATE BEAN TO BAR
+        </p>
       </div>
-
-      {/* Bottom Row: Rolling Vertical Odometer (000% -> 100%) + Sleek Copper Progress Bar */}
-      <div className="mx-auto flex w-full max-w-7xl items-end justify-between gap-6">
-        <div className="flex items-baseline font-mono-tech text-4xl sm:text-6xl font-bold text-[#E5B45C]">
-          {digits.map((digit, slotIdx) => (
-            <div
-              key={slotIdx}
-              className="relative h-[1.15em] w-[0.65em] overflow-hidden leading-[1.15em]"
-            >
-              <div
-                className="flex flex-col transition-transform duration-150 ease-out"
-                style={{ transform: `translateY(-${digit * 10}%)` }}
-              >
-                {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((num) => (
-                  <span key={num} className="block h-[1.15em] leading-[1.15em]">
-                    {num}
-                  </span>
-                ))}
-              </div>
-            </div>
-          ))}
-          <span className="ml-1 text-xl sm:text-2xl text-[#E5B45C]/80">%</span>
-        </div>
-
-        <div className="hidden sm:block w-56 pb-2">
-          <div className="h-[2px] w-full overflow-hidden bg-[#F5E7D9]/15">
-            <div
-              ref={progressLineRef}
-              style={{ width: '0%' }}
-              className="h-full bg-[#E5B45C]"
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* Sculpted Molten Dark-Chocolate Drip Curtain Bottom Edge */}
-      <svg
-        viewBox="0 0 1440 120"
-        preserveAspectRatio="none"
-        aria-hidden="true"
-        className="pointer-events-none absolute -bottom-20 left-0 h-20 w-full sm:-bottom-24 sm:h-24"
-      >
-        <path
-          d="M0,0 L1440,0 L1440,36 C1380,36 1350,110 1295,110 C1240,110 1220,38 1155,38 C1090,38 1065,94 1005,94 C945,94 920,32 855,32 C780,32 750,115 690,115 C630,115 605,36 535,36 C465,36 440,98 380,98 C320,98 295,34 225,34 C155,34 128,108 72,108 C24,108 12,44 0,40 Z"
-          fill="#1A0D09"
-        />
-      </svg>
     </div>
   );
 };
