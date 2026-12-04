@@ -4,6 +4,7 @@ import { SmoothScrollProvider } from './context/SmoothScrollContext';
 import { CartProvider } from './context/CartContext';
 import { NavigationProvider } from './context/NavigationContext';
 import { PaperGrainOverlay } from './components/ui/BrandVisuals';
+import { ChocolatePreloader } from './components/layout/ChocolatePreloader';
 import { TopBar } from './components/layout/TopBar';
 import { MenuOverlay } from './components/layout/MenuOverlay';
 import { CartDrawer } from './components/layout/CartDrawer';
@@ -20,6 +21,7 @@ export const App: React.FC = () => {
         <CartProvider>
           <NavigationProvider>
             <PaperGrainOverlay />
+            <ChocolatePreloader />
             <TopBar />
             <MenuOverlay />
             <CartDrawer />
